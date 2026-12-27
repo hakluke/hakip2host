@@ -21,6 +21,23 @@ go install github.com/hakluke/hakip2host@latest
 ./hakip2host --help
 ```
 
+Flags:
+
+```
+  -p int
+        Port to bother the specified DNS resolver on (default 53)
+  -ports string
+        Comma-separated ports to check for TLS certificates (default "443")
+  -protocol string
+        Protocol for DNS lookups (tcp or udp) (default "udp")
+  -r string
+        IP of DNS resolver for lookups
+  -t int
+        numbers of threads (default 32)
+```
+
+`-ports` selects which TCP ports are checked for TLS certificates. The default `443` matches the previous behaviour. If a target already includes a port, that port is used instead. When `-ports` is set, certificate lines for a bare IP include the port that was checked.
+
 ## Example usage
 
 ```
@@ -42,4 +59,10 @@ hakluke$ prips 173.0.84.0/24 | ./hakip2host
 [SSL-SAN] 173.0.84.76 uptycsize.paypal.com
 [SSL-SAN] 173.0.84.76 uptycspay.paypal.com
 [SSL-CN] 173.0.84.76 svcs.paypal.com
+```
+
+Check additional TLS ports:
+
+```
+prips 173.0.84.0/24 | ./hakip2host -ports 443,8443
 ```
