@@ -71,10 +71,6 @@ func parseTarget(raw string) (host string, port int, err error) {
 		return s, 0, nil
 	}
 
-	if ip := net.ParseIP(s); ip != nil {
-		return s, 0, nil
-	}
-
 	if h, p, splitErr := net.SplitHostPort(s); splitErr == nil {
 		port, err = strconv.Atoi(p)
 		if err != nil || port < 1 || port > 65535 {
@@ -83,7 +79,35 @@ func parseTarget(raw string) (host string, port int, err error) {
 		return h, port, nil
 	}
 
+	// Go's URL parser accepts unbracketed IPv6 with a port, e.g. https://::1:8443.
+	// Keep that previously working input. Check this before ParseIP, because some
+	// of those strings are also valid IPv6 addresses (for example ::1:8443).
+	if host, port, ok := splitUnbracketedIPv6Port(s); ok {
+		return host, port, nil
+	}
+
+	if ip := net.ParseIP(s); ip != nil {
+		return s, 0, nil
+	}
+
 	return s, 0, nil
+}
+
+func splitUnbracketedIPv6Port(s string) (string, int, bool) {
+	i := strings.LastIndex(s, ":")
+	if i <= 0 || i == len(s)-1 {
+		return "", 0, false
+	}
+	host, portStr := s[:i], s[i+1:]
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return "", 0, false
+	}
+	return host, port, true
 }
 
 // tlsURL builds an HTTPS URL, bracketing IPv6 hosts so the default port is not

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,6 +52,10 @@ func TestParseTargetAndTLSURL(t *testing.T) {
 		{"https://1.2.3.4", "1.2.3.4", 0, "https://1.2.3.4:443"},
 		{"http://1.2.3.4:8443", "1.2.3.4", 8443, "https://1.2.3.4:8443"},
 		{"::1", "::1", 0, "https://[::1]:443"},
+		{"::1:8443", "::1", 8443, "https://[::1]:8443"},
+		{"::1:18443", "::1", 18443, "https://[::1]:18443"},
+		{"https://::1:18443", "::1", 18443, "https://[::1]:18443"},
+		{"http://::1:18443", "::1", 18443, "https://[::1]:18443"},
 		{"[::1]", "::1", 0, "https://[::1]:443"},
 		{"[::1]:8443", "::1", 8443, "https://[::1]:8443"},
 		{"https://[::1]", "::1", 0, "https://[::1]:443"},
@@ -238,22 +243,26 @@ func TestSSLChecksIPv6(t *testing.T) {
 	}
 
 	client := testTLSClient(&atomic.Bool{})
-	resChan := make(chan string, 16)
-	done := make(chan struct{})
-	go func() {
-		sslChecks("::1", []int{port}, resChan, client)
-		close(done)
-	}()
-	results := collectResults(resChan, done)
-	if len(results) == 0 {
-		t.Fatal("expected TLS certificate names from IPv6 target")
-	}
-	for _, res := range results {
-		if !strings.HasPrefix(res, "[SSL-") {
-			t.Fatalf("unexpected result %q", res)
+	targets := []string{"::1", "[::1]", "::1:" + strconv.Itoa(port), "https://::1:" + strconv.Itoa(port)}
+	for _, target := range targets {
+		resChan := make(chan string, 16)
+		done := make(chan struct{})
+		go func() {
+			ports := []int{port}
+			sslChecks(target, ports, resChan, client)
+			close(done)
+		}()
+		results := collectResults(resChan, done)
+		if len(results) == 0 {
+			t.Fatalf("expected TLS certificate names from IPv6 target %q", target)
 		}
-		if !strings.Contains(res, " ::1 ") {
-			t.Fatalf("result %q does not include original IPv6 target", res)
+		for _, res := range results {
+			if !strings.HasPrefix(res, "[SSL-") {
+				t.Fatalf("unexpected result %q", res)
+			}
+			if !strings.Contains(res, " "+target+" ") {
+				t.Fatalf("result %q does not include original IPv6 target %q", res, target)
+			}
 		}
 	}
 }
