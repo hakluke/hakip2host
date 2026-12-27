@@ -47,20 +47,23 @@ func TestParseTargetAndTLSURL(t *testing.T) {
 		wantPort int
 		wantURL  string
 	}{
-		{"1.2.3.4", "1.2.3.4", 0, "https://1.2.3.4:443"},
+		{"1.2.3.4", "1.2.3.4", 0, "https://1.2.3.4"},
 		{"1.2.3.4:8443", "1.2.3.4", 8443, "https://1.2.3.4:8443"},
-		{"https://1.2.3.4", "1.2.3.4", 0, "https://1.2.3.4:443"},
+		{"https://1.2.3.4", "1.2.3.4", 0, "https://1.2.3.4"},
 		{"http://1.2.3.4:8443", "1.2.3.4", 8443, "https://1.2.3.4:8443"},
-		{"::1", "::1", 0, "https://[::1]:443"},
+		{"https://1.2.3.4:8443/foo?x=1", "1.2.3.4", 8443, "https://1.2.3.4:8443/foo?x=1"},
+		{"https://user:pass@1.2.3.4:8443/foo", "1.2.3.4", 8443, "https://user:pass@1.2.3.4:8443/foo"},
+		{"::1", "::1", 0, "https://[::1]"},
 		{"::1:8443", "::1", 8443, "https://[::1]:8443"},
 		{"::1:18443", "::1", 18443, "https://[::1]:18443"},
 		{"https://::1:18443", "::1", 18443, "https://[::1]:18443"},
 		{"http://::1:18443", "::1", 18443, "https://[::1]:18443"},
-		{"[::1]", "::1", 0, "https://[::1]:443"},
+		{"[::1]", "::1", 0, "https://[::1]"},
 		{"[::1]:8443", "::1", 8443, "https://[::1]:8443"},
-		{"https://[::1]", "::1", 0, "https://[::1]:443"},
-		{"2001:db8::1", "2001:db8::1", 0, "https://[2001:db8::1]:443"},
-		{"https://2001:db8::1", "2001:db8::1", 0, "https://[2001:db8::1]:443"},
+		{"https://[::1]", "::1", 0, "https://[::1]"},
+		{"https://[::1]/foo?x=1", "::1", 0, "https://[::1]/foo?x=1"},
+		{"2001:db8::1", "2001:db8::1", 0, "https://[2001:db8::1]"},
+		{"https://2001:db8::1", "2001:db8::1", 0, "https://[2001:db8::1]"},
 	}
 
 	for _, tc := range cases {
@@ -73,13 +76,12 @@ func TestParseTargetAndTLSURL(t *testing.T) {
 			t.Errorf("parseTarget(%q) = (%q, %d), want (%q, %d)", tc.in, host, port, tc.wantHost, tc.wantPort)
 		}
 
-		checkPort := port
-		if checkPort == 0 {
-			checkPort = 443
+		gotURL := tlsRequestURL(tc.in, 443, false)
+		if port != 0 {
+			gotURL = tlsRequestURL(tc.in, port, false)
 		}
-		gotURL := tlsURL(host, checkPort)
 		if gotURL != tc.wantURL {
-			t.Errorf("tlsURL for %q = %q, want %q", tc.in, gotURL, tc.wantURL)
+			t.Errorf("tlsRequestURL for %q = %q, want %q", tc.in, gotURL, tc.wantURL)
 		}
 
 		parsed, err := url.Parse(gotURL)
@@ -90,6 +92,22 @@ func TestParseTargetAndTLSURL(t *testing.T) {
 		if parsed.Hostname() != tc.wantHost {
 			t.Errorf("parsed hostname for %q = %q, want %q", gotURL, parsed.Hostname(), tc.wantHost)
 		}
+	}
+
+	if got := tlsRequestURL("1.2.3.4", 8443, true); got != "https://1.2.3.4:8443" {
+		t.Errorf("custom port URL = %q", got)
+	}
+	if got := tlsRequestURL("https://user:pass@1.2.3.4/foo?x=1", 8443, true); got != "https://user:pass@1.2.3.4:8443/foo?x=1" {
+		t.Errorf("custom port URL with userinfo/path = %q", got)
+	}
+	if got := sslDisplayTarget("1.2.3.4", 8443, false); got != "1.2.3.4" {
+		t.Errorf("default display = %q", got)
+	}
+	if got := sslDisplayTarget("1.2.3.4", 8443, true); got != "1.2.3.4:8443" {
+		t.Errorf("-ports display = %q", got)
+	}
+	if got := sslDisplayTarget("::1", 8443, true); got != "[::1]:8443" {
+		t.Errorf("-ports IPv6 display = %q", got)
 	}
 
 	// Unbracketed IPv6 without a port is what currently breaks TLS checks.
@@ -187,7 +205,7 @@ func TestSSLChecksClosesResponseBody(t *testing.T) {
 	var closed atomic.Bool
 	client := testTLSClient(&closed)
 	resChan := make(chan string, 8)
-	sslChecks(net.JoinHostPort(host, fmt.Sprintf("%d", port)), []int{443}, resChan, client)
+	sslChecks(net.JoinHostPort(host, fmt.Sprintf("%d", port)), []int{443}, false, resChan, client)
 	close(resChan)
 
 	if !closed.Load() {
@@ -210,17 +228,51 @@ func TestSSLChecksIPv4AndCustomPort(t *testing.T) {
 	resChan := make(chan string, 16)
 	done := make(chan struct{})
 	go func() {
-		sslChecks("127.0.0.1", []int{port}, resChan, client)
+		sslChecks("127.0.0.1", []int{port}, true, resChan, client)
 		close(done)
 	}()
 	results := collectResults(resChan, done)
 	if len(results) == 0 {
 		t.Fatal("expected TLS certificate names from IPv4 target on custom port")
 	}
+	wantTarget := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	for _, res := range results {
 		if !strings.HasPrefix(res, "[SSL-") {
 			t.Fatalf("unexpected result %q", res)
 		}
+		if !strings.Contains(res, " "+wantTarget+" ") {
+			t.Fatalf("result %q does not include port", res)
+		}
+	}
+}
+
+func TestSSLChecksPreservesPathQueryAndUserinfo(t *testing.T) {
+	var gotURI atomic.Value
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURI.Store(r.URL.RequestURI())
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	_, port, err := parseTarget(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := testTLSClient(&atomic.Bool{})
+	target := fmt.Sprintf("https://user:pass@127.0.0.1:%d/foo?x=1", port)
+	resChan := make(chan string, 16)
+	done := make(chan struct{})
+	go func() {
+		sslChecks(target, []int{443}, false, resChan, client)
+		close(done)
+	}()
+	results := collectResults(resChan, done)
+	if len(results) == 0 {
+		t.Fatal("expected TLS certificate names for URL with userinfo, path, and query")
+	}
+	if uri, _ := gotURI.Load().(string); uri != "/foo?x=1" {
+		t.Fatalf("request URI = %q, want /foo?x=1", uri)
 	}
 }
 
@@ -249,7 +301,7 @@ func TestSSLChecksIPv6(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			ports := []int{port}
-			sslChecks(target, ports, resChan, client)
+			sslChecks(target, ports, false, resChan, client)
 			close(done)
 		}()
 		results := collectResults(resChan, done)

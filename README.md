@@ -36,7 +36,7 @@ Flags:
         numbers of threads (default 32)
 ```
 
-`-ports` selects which TCP ports are checked for TLS certificates. The default `443` matches the previous behaviour. If a target already includes a port, that port is used instead.
+`-ports` selects which TCP ports are checked for TLS certificates. The default `443` matches the previous behaviour. If a target already includes a port, that port is used instead. When `-ports` is set, certificate lines for a bare IP include the port that was checked.
 
 ## Example usage
 
